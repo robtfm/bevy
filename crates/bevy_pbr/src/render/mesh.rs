@@ -45,7 +45,7 @@ use bevy_render::{
     },
     Extract,
 };
-use bevy_transform::components::GlobalTransform;
+use bevy_transform::components::{GlobalTransform, ZeroScaled};
 use bevy_utils::{default, Parallel, TypeIdMap};
 use core::any::TypeId;
 use core::mem::size_of;
@@ -1681,6 +1681,8 @@ pub fn extract_meshes_for_cpu_building(
         Query<(
             Entity,
             &ViewVisibility,
+            &ZeroScaled,
+            Has<RenderZeroScaleMesh>,
             &GlobalTransform,
             Option<&PreviousGlobalTransform>,
             &Mesh3d,
@@ -1700,6 +1702,8 @@ pub fn extract_meshes_for_cpu_building(
          (
             entity,
             view_visibility,
+            zero_scaled,
+            render_zero_scale,
             transform,
             previous_transform,
             mesh,
@@ -1711,7 +1715,7 @@ pub fn extract_meshes_for_cpu_building(
             no_automatic_batching,
             visibility_range,
         )| {
-            if !view_visibility.get() {
+            if !mesh_is_drawn(view_visibility, zero_scaled, render_zero_scale) {
                 return;
             }
 
@@ -1779,11 +1783,26 @@ pub fn extract_meshes_for_cpu_building(
     }
 }
 
+/// Whether a mesh is drawn: visible in a view, and not under a scale of zero unless it asks to be
+/// drawn there. A mesh under a scale of zero has no extent, so nothing of it would show.
+#[inline]
+fn mesh_is_drawn(
+    view_visibility: &ViewVisibility,
+    zero_scaled: &ZeroScaled,
+    render_zero_scale: bool,
+) -> bool {
+    view_visibility.get() && (render_zero_scale || !zero_scaled.0)
+}
+
 /// All the data that we need from a mesh in the main world.
 type GpuMeshExtractionQuery = (
     Entity,
     RenderEntity,
-    Read<ViewVisibility>,
+    (
+        Read<ViewVisibility>,
+        Read<ZeroScaled>,
+        Has<RenderZeroScaleMesh>,
+    ),
     Read<GlobalTransform>,
     Option<Read<PreviousGlobalTransform>>,
     Option<Read<Lightmap>>,
@@ -1833,10 +1852,12 @@ pub fn extract_meshes_for_gpu_building(
                 // component; re-extract so it (and the stored render entity)
                 // are re-established on the replacement.
                 Changed<RenderEntity>,
+                Or<(Changed<ZeroScaled>, Changed<RenderZeroScaleMesh>)>,
             )>,
         >,
     >,
     all_meshes_query: Extract<Query<GpuMeshExtractionQuery>>,
+    mut removed_render_zero_scale_query: Extract<RemovedComponents<RenderZeroScaleMesh>>,
     mut removed_visibilities_query: Extract<RemovedComponents<ViewVisibility>>,
     mut removed_global_transforms_query: Extract<RemovedComponents<GlobalTransform>>,
     mut removed_meshes_query: Extract<RemovedComponents<Mesh3d>>,
@@ -1893,6 +1914,22 @@ pub fn extract_meshes_for_gpu_building(
         }
     }
 
+    // A mesh that no longer asks to be drawn under a scale of zero may no longer be drawn.
+    for entity in removed_render_zero_scale_query.read() {
+        if changed_meshes_query.contains(entity) {
+            continue;
+        }
+        if let Ok(query_row) = all_meshes_query.get(entity) {
+            extract_mesh_for_gpu_building(
+                query_row,
+                &render_visibility_ranges,
+                render_mesh_instances,
+                &mut queue,
+                any_gpu_culling,
+            );
+        }
+    }
+
     // Also record info about each mesh that became invisible.
     for entity in removed_visibilities_query
         .read()
@@ -1915,7 +1952,7 @@ fn extract_mesh_for_gpu_building(
     (
         entity,
         render_entity,
-        view_visibility,
+        (view_visibility, zero_scaled, render_zero_scale),
         transform,
         previous_transform,
         lightmap,
@@ -1934,7 +1971,7 @@ fn extract_mesh_for_gpu_building(
     queue: &mut RenderMeshInstanceGpuQueue,
     any_gpu_culling: bool,
 ) {
-    if !view_visibility.get() {
+    if !mesh_is_drawn(view_visibility, zero_scaled, render_zero_scale) {
         queue.remove(entity.into(), any_gpu_culling);
         return;
     }

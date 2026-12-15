@@ -66,7 +66,7 @@ fn assert_is_normalized(message: &str, length_squared: f32) {
 #[cfg_attr(
     feature = "bevy-support",
     derive(Component),
-    require(GlobalTransform, TransformTreeChanged)
+    require(GlobalTransform, TransformTreeChanged, ZeroScaled)
 )]
 #[cfg_attr(
     feature = "bevy_reflect",
@@ -665,3 +665,31 @@ impl Mul<Vec3> for Transform {
     reflect(Serialize, Deserialize)
 )]
 pub struct TransformTreeChanged;
+
+/// Whether the [`Transform`] of this entity or of one of its ancestors has a scale of zero.
+///
+/// The [`GlobalTransform`] stands `f32::EPSILON` in for a zero scale, so that it can still be
+/// decomposed; this records that the entity has in fact no extent. Transform propagation keeps it
+/// current. Only a scale that is zero on all three axes counts: one zero axis flattens an entity,
+/// which still has an area to draw.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+#[cfg_attr(feature = "serialize", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "bevy-support", derive(Component))]
+#[cfg_attr(
+    feature = "bevy_reflect",
+    derive(Reflect),
+    reflect(Component, Default, PartialEq, Debug)
+)]
+#[cfg_attr(
+    all(feature = "bevy_reflect", feature = "serialize"),
+    reflect(Serialize, Deserialize)
+)]
+pub struct ZeroScaled(pub bool);
+
+impl ZeroScaled {
+    /// Whether an entity with `transform`, below a parent with `parent`, has a scale of zero.
+    #[inline]
+    pub fn of(parent: Self, transform: &Transform) -> Self {
+        Self(parent.0 || transform.scale == Vec3::ZERO)
+    }
+}

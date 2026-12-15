@@ -20,7 +20,9 @@ use bevy_ecs::{
         SystemParamItem,
     },
 };
-pub use components::{mark_3d_meshes_as_changed_if_their_assets_changed, Mesh2d, Mesh3d, MeshTag};
+pub use components::{
+    mark_3d_meshes_as_changed_if_their_assets_changed, Mesh2d, Mesh3d, MeshTag, RenderZeroScaleMesh,
+};
 use wgpu::IndexFormat;
 
 /// Registers all [`MeshBuilder`] types.
@@ -62,6 +64,7 @@ impl Plugin for MeshPlugin {
             .init_asset::<skinning::SkinnedMeshInverseBindposes>()
             .register_asset_reflect::<Mesh>()
             .register_type::<Mesh3d>()
+            .register_type::<RenderZeroScaleMesh>()
             .register_type::<skinning::SkinnedMesh>()
             .register_type::<Vec<Entity>>()
             .add_plugins(MeshBuildersPlugin)

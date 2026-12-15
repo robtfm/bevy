@@ -34,6 +34,7 @@ impl Plugin for TransformPlugin {
         #[cfg(feature = "bevy_reflect")]
         app.register_type::<crate::components::Transform>()
             .register_type::<crate::components::TransformTreeChanged>()
+            .register_type::<crate::components::ZeroScaled>()
             .register_type::<crate::components::GlobalTransform>();
 
         app.add_systems(

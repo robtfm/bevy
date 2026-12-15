@@ -102,6 +102,14 @@ impl AsAssetId for Mesh2d {
 #[component(on_add = view::add_visibility_class::<Mesh3d>)]
 pub struct Mesh3d(pub Handle<Mesh>);
 
+/// Draws a [`Mesh3d`] even when it, or one of its ancestors, has a scale of zero.
+///
+/// A mesh under a zero scale has no extent, so it is left out of rendering. Add this to a mesh
+/// whose shaders place its vertices without relying on its transform's scale.
+#[derive(Component, Clone, Copy, Debug, Default, Reflect)]
+#[reflect(Component, Default, Debug, Clone)]
+pub struct RenderZeroScaleMesh;
+
 impl From<Mesh3d> for AssetId<Mesh> {
     fn from(mesh: Mesh3d) -> Self {
         mesh.id()
