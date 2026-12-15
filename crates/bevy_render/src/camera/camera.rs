@@ -6,6 +6,7 @@ use super::{ClearColorConfig, Projection};
 use crate::{
     batching::gpu_preprocessing::{GpuPreprocessingMode, GpuPreprocessingSupport},
     camera::{CameraProjection, ManualTextureViewHandle, ManualTextureViews},
+    mesh::ZeroScaleCull,
     primitives::Frustum,
     render_asset::RenderAssets,
     render_graph::{InternedRenderSubGraph, RenderSubGraph},
@@ -1111,7 +1112,7 @@ pub fn extract_cameras(
     >,
     primary_window: Extract<Query<Entity, With<PrimaryWindow>>>,
     gpu_preprocessing_support: Res<GpuPreprocessingSupport>,
-    mapper: Extract<Query<&RenderEntity>>,
+    mapper: Extract<Query<(RenderEntity, ZeroScaleCull)>>,
 ) {
     let primary_window = primary_window.iter().next();
     for (
@@ -1169,13 +1170,10 @@ pub fn extract_cameras(
                     .map(|(type_id, entities)| {
                         let entities = entities
                             .iter()
-                            .map(|entity| {
-                                let render_entity = mapper
-                                    .get(*entity)
-                                    .cloned()
-                                    .map(|entity| entity.id())
-                                    .unwrap_or(Entity::PLACEHOLDER);
-                                (render_entity, (*entity).into())
+                            .filter_map(|entity| {
+                                let render_entity =
+                                    ZeroScaleCull::drawn_entity(mapper.get(*entity))?;
+                                Some((render_entity, (*entity).into()))
                             })
                             .collect();
                         (*type_id, entities)

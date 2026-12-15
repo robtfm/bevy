@@ -27,7 +27,7 @@ use bevy_render::{
 };
 use bevy_render::{
     diagnostic::RecordDiagnostics,
-    mesh::RenderMesh,
+    mesh::{RenderMesh, ZeroScaleCull},
     primitives::{CascadesFrusta, CubemapFrusta, Frustum, HalfSpace},
     render_asset::RenderAssets,
     render_graph::{Node, NodeRunError, RenderGraphContext},
@@ -276,7 +276,7 @@ pub fn extract_lights(
             Without<SpotLight>,
         >,
     >,
-    mapper: Extract<Query<RenderEntity>>,
+    mapper: Extract<Query<(RenderEntity, ZeroScaleCull)>>,
     mut previous_point_lights_len: Local<usize>,
     mut previous_spot_lights_len: Local<usize>,
 ) {
@@ -468,21 +468,21 @@ pub fn extract_lights(
         let mut extracted_frusta = EntityHashMap::default();
         let mut cascade_visible_entities = EntityHashMap::default();
         for (e, v) in cascades.cascades.iter() {
-            if let Ok(entity) = mapper.get(*e) {
+            if let Ok((entity, _)) = mapper.get(*e) {
                 extracted_cascades.insert(entity, v.clone());
             } else {
                 break;
             }
         }
         for (e, v) in frusta.frusta.iter() {
-            if let Ok(entity) = mapper.get(*e) {
+            if let Ok((entity, _)) = mapper.get(*e) {
                 extracted_frusta.insert(entity, v.clone());
             } else {
                 break;
             }
         }
         for (e, v) in visible_entities.entities.iter() {
-            if let Ok(entity) = mapper.get(*e) {
+            if let Ok((entity, _)) = mapper.get(*e) {
                 cascade_visible_entities.insert(
                     entity,
                     v.iter()
@@ -529,15 +529,15 @@ pub fn extract_lights(
 }
 
 fn create_render_visible_mesh_entities(
-    mapper: &Extract<Query<RenderEntity>>,
+    mapper: &Extract<Query<(RenderEntity, ZeroScaleCull)>>,
     visible_entities: &VisibleMeshEntities,
 ) -> RenderVisibleMeshEntities {
     RenderVisibleMeshEntities {
         entities: visible_entities
             .iter()
-            .map(|e| {
-                let render_entity = mapper.get(*e).unwrap_or(Entity::PLACEHOLDER);
-                (render_entity, MainEntity::from(*e))
+            .filter_map(|e| {
+                let render_entity = ZeroScaleCull::drawn_entity(mapper.get(*e))?;
+                Some((render_entity, MainEntity::from(*e)))
             })
             .collect(),
     }
