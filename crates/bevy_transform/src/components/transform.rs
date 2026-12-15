@@ -684,9 +684,15 @@ pub struct TransformTreeChanged;
     all(feature = "bevy_reflect", feature = "serialize"),
     reflect(Serialize, Deserialize)
 )]
-pub struct ZeroScaled(pub bool);
+pub struct ZeroScaled(pub(crate) bool);
 
 impl ZeroScaled {
+    /// Whether the entity or one of its ancestors has a scale of zero.
+    #[inline]
+    pub fn get(self) -> bool {
+        self.0
+    }
+
     /// Whether `transform` itself has a scale of zero.
     #[inline]
     pub(crate) fn of(transform: &Transform) -> Self {

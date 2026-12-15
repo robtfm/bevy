@@ -135,7 +135,9 @@ impl ZeroScaleCullItem<'_> {
         self.mesh
             && !self.skinned
             && !self.render_zero_scale
-            && self.zero_scaled.is_some_and(|zero_scaled| zero_scaled.0)
+            && self
+                .zero_scaled
+                .is_some_and(|zero_scaled| zero_scaled.get())
     }
 }
 
