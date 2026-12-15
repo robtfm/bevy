@@ -1,6 +1,6 @@
 use core::ops::Mul;
 
-use super::Transform;
+use super::{Transform, ZeroScaled};
 use bevy_math::{ops, Affine3A, Dir3, Isometry3d, Mat4, Quat, Vec3, Vec3A};
 use derive_more::derive::From;
 
@@ -299,17 +299,32 @@ impl GlobalTransform {
         Self(self.0 * sanitized_affine(&transform))
     }
 
-    /// This transform with the scale of an entity that has a scale of zero, itself or above it
-    /// ([`ZeroScaled`](crate::components::ZeroScaled)): `f32::EPSILON` on every axis, whatever
-    /// the scales above and below the zero, so that no other scale makes it large again.
+    /// The global transform of a child with `transform` below `self`, and whether the child is
+    /// [`ZeroScaled`], given whether `self` is. A zero-scaled global has a scale of
+    /// `f32::EPSILON` on every axis, whatever the scales above and below the zero, so that no
+    /// other scale makes it large again: a child that is the first zero has its global rescaled,
+    /// and below a zero-scaled parent the child's own scale is left out.
     #[inline]
-    pub fn with_zero_scale(&self) -> Self {
-        let (_, rotation, translation) = self.to_scale_rotation_translation();
-        Self(Affine3A::from_scale_rotation_translation(
-            Vec3::splat(f32::EPSILON),
-            rotation,
-            translation,
-        ))
+    pub fn mul_transform_with_zero_scale(
+        &self,
+        zero_scaled: ZeroScaled,
+        transform: &Transform,
+    ) -> (Self, ZeroScaled) {
+        if zero_scaled.0 {
+            (
+                self.mul_transform(transform.with_scale(Vec3::ONE)),
+                zero_scaled,
+            )
+        } else if transform.scale == Vec3::ZERO {
+            let mut global = self.mul_transform(transform.with_scale(Vec3::ONE));
+            let axes = &mut global.0.matrix3;
+            axes.x_axis = axes.x_axis.normalize_or(Vec3A::X) * f32::EPSILON;
+            axes.y_axis = axes.y_axis.normalize_or(Vec3A::Y) * f32::EPSILON;
+            axes.z_axis = axes.z_axis.normalize_or(Vec3A::Z) * f32::EPSILON;
+            (global, ZeroScaled(true))
+        } else {
+            (self.mul_transform(*transform), zero_scaled)
+        }
     }
 }
 

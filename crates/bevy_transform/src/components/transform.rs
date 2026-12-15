@@ -685,11 +685,3 @@ pub struct TransformTreeChanged;
     reflect(Serialize, Deserialize)
 )]
 pub struct ZeroScaled(pub bool);
-
-impl ZeroScaled {
-    /// Whether an entity with `transform`, below a parent with `parent`, has a scale of zero.
-    #[inline]
-    pub fn of(parent: Self, transform: &Transform) -> Self {
-        Self(parent.0 || transform.scale == Vec3::ZERO)
-    }
-}

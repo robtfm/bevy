@@ -244,17 +244,13 @@ mod serial {
             };
 
             changed |= transform.is_changed() || global_transform.is_added();
-            let entity_zero_scaled = ZeroScaled::of(parent_zero_scaled, &transform);
             if changed {
-                let global = parent.mul_transform(*transform);
-                *global_transform = if entity_zero_scaled.0 {
-                    global.with_zero_scale()
-                } else {
-                    global
-                };
+                let (global, entity_zero_scaled) =
+                    parent.mul_transform_with_zero_scale(parent_zero_scaled, &transform);
+                *global_transform = global;
                 zero_scaled.set_if_neq(entity_zero_scaled);
             }
-            (global_transform, entity_zero_scaled, children)
+            (global_transform, *zero_scaled, children)
         };
 
         let Some(children) = children else { return };
@@ -514,13 +510,8 @@ mod parallel {
                     }
                     assert_eq!(child_of.parent(), parent);
 
-                    let child_zero_scaled = ZeroScaled::of(p_zero_scaled, &transform);
-                    let global = p_global_transform.mul_transform(*transform);
-                    let global = if child_zero_scaled.0 {
-                        global.with_zero_scale()
-                    } else {
-                        global
-                    };
+                    let (global, child_zero_scaled) =
+                        p_global_transform.mul_transform_with_zero_scale(p_zero_scaled, &transform);
                     // Transform prop is expensive - this helps avoid updating entire subtrees if
                     // the GlobalTransform is unchanged, at the cost of an added equality check.
                     global_transform.set_if_neq(global);
@@ -626,11 +617,11 @@ mod parallel {
 mod test {
     use alloc::{vec, vec::Vec};
     use bevy_app::prelude::*;
-    use bevy_ecs::{prelude::*, world::CommandQueue};
-    use bevy_math::{vec3, Vec3};
+    use bevy_ecs::{prelude::*, system::SystemState, world::CommandQueue};
+    use bevy_math::{vec3, Quat, Vec3};
     use bevy_tasks::{ComputeTaskPool, TaskPool};
 
-    use crate::systems::*;
+    use crate::{helper::TransformHelper, systems::*};
 
     #[test]
     fn correct_parent_removed() {
@@ -1037,32 +1028,67 @@ mod test {
                 .chain(),
         );
 
-        let root = world.spawn(Transform::IDENTITY).id();
-        let parent = world.spawn((Transform::IDENTITY, ChildOf(root))).id();
+        let root = world.spawn(Transform::from_scale(Vec3::splat(1.0e8))).id();
+        let parent = world
+            .spawn((Transform::from_xyz(1.0, 2.0, 3.0), ChildOf(root)))
+            .id();
         let child = world
-            .spawn((Transform::from_scale(Vec3::splat(1.0e8)), ChildOf(parent)))
+            .spawn((
+                Transform::from_xyz(5.0, 0.0, 0.0)
+                    .with_rotation(Quat::from_rotation_z(1.0))
+                    .with_scale(vec3(1.0e-20, 1.0e8, 1.0)),
+                ChildOf(parent),
+            ))
             .id();
         let flat = world
             .spawn((Transform::from_scale(vec3(1.0, 1.0, 0.0)), ChildOf(root)))
             .id();
         let lone = world.spawn(Transform::from_scale(Vec3::ZERO)).id();
+        // placed at a world position from below a zero, as a global's `reparented_to` does
+        let hidden = Transform::from_xyz(1.0, 0.0, 0.0).with_scale(Vec3::ZERO);
+        let position = vec3(2.0, 3.0, 4.0);
+        let placed = GlobalTransform::from_translation(position)
+            .reparented_to(&GlobalTransform::from(hidden))
+            .with_scale(Vec3::ONE);
+        let hidden = world.spawn(hidden).id();
+        let placed = world.spawn((placed, ChildOf(hidden))).id();
         let zero_scaled = |world: &World, entity| world.get::<ZeroScaled>(entity).unwrap().0;
+        let global = |world: &World, entity| *world.get::<GlobalTransform>(entity).unwrap();
 
         schedule.run(&mut world);
         assert!(!zero_scaled(&world, parent));
         assert!(!zero_scaled(&world, child));
         assert!(!zero_scaled(&world, flat));
         assert!(zero_scaled(&world, lone));
+        assert!(zero_scaled(&world, placed));
+        assert!(global(&world, placed)
+            .translation()
+            .abs_diff_eq(position, 1.0e-5));
 
-        // a zero scale reaches the child, however large its own scale
+        // a zero scale reaches the child, whatever its own scale
         world.get_mut::<Transform>(parent).unwrap().scale = Vec3::ZERO;
         schedule.run(&mut world);
         assert!(!zero_scaled(&world, root));
         assert!(zero_scaled(&world, parent));
         assert!(zero_scaled(&world, child));
-        // and its global keeps the scale of the zero, not `f32::EPSILON` times its own
-        let child_scale = world.get::<GlobalTransform>(child).unwrap().scale();
+        // the zero's global has a scale of `f32::EPSILON`, whatever the scale above it
+        let (parent_scale, _, parent_translation) =
+            global(&world, parent).to_scale_rotation_translation();
+        assert!(parent_scale.abs_diff_eq(Vec3::splat(f32::EPSILON), 1.0e-12));
+        assert_eq!(parent_translation, vec3(1.0e8, 2.0e8, 3.0e8));
+        // and the child's own scale is left out
+        let (child_scale, child_rotation, child_translation) =
+            global(&world, child).to_scale_rotation_translation();
         assert!(child_scale.abs_diff_eq(Vec3::splat(f32::EPSILON), 1.0e-12));
+        assert!(child_rotation.abs_diff_eq(Quat::from_rotation_z(1.0), 1.0e-5));
+        assert_eq!(child_translation, parent_translation);
+        // which the helper computes as well
+        let mut helper = SystemState::<TransformHelper>::new(&mut world);
+        let helper = helper.get(&world);
+        assert_eq!(
+            helper.compute_global_transform(child).unwrap(),
+            global(&world, child)
+        );
 
         world.get_mut::<Transform>(parent).unwrap().scale = Vec3::ONE;
         world.get_mut::<Transform>(lone).unwrap().scale = Vec3::ONE;

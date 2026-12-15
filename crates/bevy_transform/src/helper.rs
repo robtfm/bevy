@@ -8,9 +8,10 @@ use bevy_ecs::{
 };
 use thiserror::Error;
 
+use alloc::vec;
 use bevy_math::Vec3;
 
-use crate::components::{GlobalTransform, Transform};
+use crate::components::{GlobalTransform, Transform, ZeroScaled};
 
 /// System parameter for computing up-to-date [`GlobalTransform`]s.
 ///
@@ -35,25 +36,27 @@ impl<'w, 's> TransformHelper<'w, 's> {
             .get(entity)
             .map_err(|err| map_error(err, false))?;
 
-        let mut global_transform = GlobalTransform::from(*transform);
-        let mut zero_scaled = transform.scale == Vec3::ZERO;
-
+        // Folded from the root down, as transform propagation does, so that a zero scale gives
+        // the same global.
+        let mut transforms = vec![transform];
         for entity in self.parent_query.iter_ancestors(entity) {
             let transform = self
                 .transform_query
                 .get(entity)
                 .map_err(|err| map_error(err, true))?;
 
-            global_transform = *transform * global_transform;
-            zero_scaled |= transform.scale == Vec3::ZERO;
+            transforms.push(transform);
         }
 
-        // the scale propagation gives a `ZeroScaled` entity
-        Ok(if zero_scaled {
-            global_transform.with_zero_scale()
-        } else {
-            global_transform
-        })
+        let root = transforms.pop().unwrap_or(transform);
+        let mut global_transform = GlobalTransform::from(*root);
+        let mut zero_scaled = ZeroScaled(root.scale == Vec3::ZERO);
+        for transform in transforms.into_iter().rev() {
+            (global_transform, zero_scaled) =
+                global_transform.mul_transform_with_zero_scale(zero_scaled, transform);
+        }
+
+        Ok(global_transform)
     }
 }
 
