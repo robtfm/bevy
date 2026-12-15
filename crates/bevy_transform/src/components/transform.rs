@@ -685,3 +685,11 @@ pub struct TransformTreeChanged;
     reflect(Serialize, Deserialize)
 )]
 pub struct ZeroScaled(pub bool);
+
+impl ZeroScaled {
+    /// Whether `transform` itself has a scale of zero.
+    #[inline]
+    pub(crate) fn of(transform: &Transform) -> Self {
+        Self(transform.scale == Vec3::ZERO)
+    }
+}

@@ -1,6 +1,5 @@
 use crate::components::{GlobalTransform, Transform, TransformTreeChanged, ZeroScaled};
 use bevy_ecs::{prelude::*, system::SystemChangeTick};
-use bevy_math::Vec3;
 #[cfg(feature = "std")]
 pub use parallel::propagate_parent_transforms;
 #[cfg(not(feature = "std"))]
@@ -33,7 +32,7 @@ pub fn sync_simple_transforms(
         .par_iter_mut()
         .for_each(|(transform, mut global_transform, mut zero_scaled)| {
             *global_transform = GlobalTransform::from(*transform);
-            zero_scaled.set_if_neq(ZeroScaled(transform.scale == Vec3::ZERO));
+            zero_scaled.set_if_neq(ZeroScaled::of(&transform));
         });
     // Update orphaned entities.
     let mut query = query.p1();
@@ -41,7 +40,7 @@ pub fn sync_simple_transforms(
     while let Some((transform, mut global_transform, mut zero_scaled)) = iter.fetch_next() {
         if !transform.is_changed() && !global_transform.is_added() {
             *global_transform = GlobalTransform::from(*transform);
-            zero_scaled.set_if_neq(ZeroScaled(transform.scale == Vec3::ZERO));
+            zero_scaled.set_if_neq(ZeroScaled::of(&transform));
         }
     }
 }
@@ -100,7 +99,6 @@ mod serial {
     use crate::prelude::*;
     use alloc::vec::Vec;
     use bevy_ecs::prelude::*;
-    use bevy_math::Vec3;
 
     /// Update [`GlobalTransform`] component of entities based on entity hierarchy and [`Transform`]
     /// component.
@@ -138,7 +136,7 @@ mod serial {
         root_query.par_iter_mut().for_each(
         |(entity, children, transform, mut global_transform, mut zero_scaled)| {
             let changed = transform.is_changed() || global_transform.is_added() || orphaned_entities.binary_search(&entity).is_ok();
-            let root_zero_scaled = ZeroScaled(transform.scale == Vec3::ZERO);
+            let root_zero_scaled = ZeroScaled::of(&transform);
             if changed {
                 *global_transform = GlobalTransform::from(*transform);
                 zero_scaled.set_if_neq(root_zero_scaled);
@@ -288,7 +286,6 @@ mod parallel {
     // TODO: this implementation could be used in no_std if there are equivalents of these.
     use alloc::{sync::Arc, vec::Vec};
     use bevy_ecs::{entity::UniqueEntityIter, prelude::*, system::lifetimeless::Read};
-    use bevy_math::Vec3;
     use bevy_tasks::{ComputeTaskPool, TaskPool};
     use bevy_utils::Parallel;
     use core::sync::atomic::{AtomicI32, Ordering};
@@ -326,7 +323,7 @@ mod parallel {
                 // only a new value is written. A global that was just added still reads as
                 // changed, and a stale value differs from the transform's, so neither is skipped.
                 parent_transform.set_if_neq(GlobalTransform::from(*transform));
-                let parent_zero_scaled = ZeroScaled(transform.scale == Vec3::ZERO);
+                let parent_zero_scaled = ZeroScaled::of(&transform);
                 if zero_scaled.set_if_neq(parent_zero_scaled) {
                     // The children depend on this too, and the global may not have changed.
                     parent_transform.set_changed();
