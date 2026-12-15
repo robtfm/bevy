@@ -1,5 +1,6 @@
 use crate::components::{GlobalTransform, Transform, TransformTreeChanged, ZeroScaled};
 use bevy_ecs::{prelude::*, system::SystemChangeTick};
+use bevy_math::Vec3;
 #[cfg(feature = "std")]
 pub use parallel::propagate_parent_transforms;
 #[cfg(not(feature = "std"))]
@@ -32,7 +33,7 @@ pub fn sync_simple_transforms(
         .par_iter_mut()
         .for_each(|(transform, mut global_transform, mut zero_scaled)| {
             *global_transform = GlobalTransform::from(*transform);
-            zero_scaled.set_if_neq(ZeroScaled::of(ZeroScaled(false), transform));
+            zero_scaled.set_if_neq(ZeroScaled(transform.scale == Vec3::ZERO));
         });
     // Update orphaned entities.
     let mut query = query.p1();
@@ -40,7 +41,7 @@ pub fn sync_simple_transforms(
     while let Some((transform, mut global_transform, mut zero_scaled)) = iter.fetch_next() {
         if !transform.is_changed() && !global_transform.is_added() {
             *global_transform = GlobalTransform::from(*transform);
-            zero_scaled.set_if_neq(ZeroScaled::of(ZeroScaled(false), &transform));
+            zero_scaled.set_if_neq(ZeroScaled(transform.scale == Vec3::ZERO));
         }
     }
 }
@@ -99,6 +100,7 @@ mod serial {
     use crate::prelude::*;
     use alloc::vec::Vec;
     use bevy_ecs::prelude::*;
+    use bevy_math::Vec3;
 
     /// Update [`GlobalTransform`] component of entities based on entity hierarchy and [`Transform`]
     /// component.
@@ -136,7 +138,7 @@ mod serial {
         root_query.par_iter_mut().for_each(
         |(entity, children, transform, mut global_transform, mut zero_scaled)| {
             let changed = transform.is_changed() || global_transform.is_added() || orphaned_entities.binary_search(&entity).is_ok();
-            let root_zero_scaled = ZeroScaled::of(ZeroScaled(false), &transform);
+            let root_zero_scaled = ZeroScaled(transform.scale == Vec3::ZERO);
             if changed {
                 *global_transform = GlobalTransform::from(*transform);
                 zero_scaled.set_if_neq(root_zero_scaled);
@@ -285,6 +287,7 @@ mod parallel {
     // TODO: this implementation could be used in no_std if there are equivalents of these.
     use alloc::{sync::Arc, vec::Vec};
     use bevy_ecs::{entity::UniqueEntityIter, prelude::*, system::lifetimeless::Read};
+    use bevy_math::Vec3;
     use bevy_tasks::{ComputeTaskPool, TaskPool};
     use bevy_utils::Parallel;
     use core::sync::atomic::{AtomicI32, Ordering};
@@ -316,14 +319,14 @@ mod parallel {
         // Process roots in parallel, seeding the work queue
         roots.par_iter_mut().for_each_init(
             || queue.local_queue.borrow_local_mut(),
-            |outbox, (parent, transform, mut parent_transform, zero_scaled, children)| {
+            |outbox, (parent, transform, mut parent_transform, mut zero_scaled, children)| {
                 // A root is visited whenever anything in its tree changed. Writing its global
                 // unconditionally would mark it changed and make every direct child recompute, so
                 // only a new value is written. A global that was just added still reads as
                 // changed, and a stale value differs from the transform's, so neither is skipped.
                 parent_transform.set_if_neq(GlobalTransform::from(*transform));
-                let parent_zero_scaled =
-                    update_zero_scaled(zero_scaled, ZeroScaled(false), &transform);
+                let parent_zero_scaled = ZeroScaled(transform.scale == Vec3::ZERO);
+                zero_scaled.set_if_neq(parent_zero_scaled);
 
                 // SAFETY: the parent entities passed into this function are taken from iterating
                 // over the root entity query. Queries iterate over disjoint entities, preventing
@@ -428,8 +431,7 @@ mod parallel {
                     propagate_descendants_unchecked(
                         parent,
                         p_global_transform,
-                        // the flag the parent was given when it was queued
-                        (*p_zero_scaled, p_zero_scaled.is_changed()),
+                        *p_zero_scaled,
                         p_children.unwrap(), // All entities in the queue should have children
                         nodes,
                         &mut outbox,
@@ -470,7 +472,7 @@ mod parallel {
     unsafe fn propagate_descendants_unchecked(
         parent: Entity,
         p_global_transform: Mut<GlobalTransform>,
-        p_zero_scaled: (ZeroScaled, bool),
+        p_zero_scaled: ZeroScaled,
         p_children: &Children,
         nodes: &NodeQuery,
         outbox: &mut Vec<Entity>,
@@ -498,12 +500,10 @@ mod parallel {
             let new_children = children_iter.filter_map(
                 |(
                     child,
-                    (transform, mut global_transform, tree, zero_scaled),
+                    (transform, mut global_transform, tree, mut zero_scaled),
                     (children, child_of),
                 )| {
-                    // A parent's flag changes without its global when its scale goes between
-                    // zero and `f32::EPSILON`, which the global stands in for zero.
-                    if !tree.is_changed() && !p_global_transform.is_changed() && !p_zero_scaled.1 {
+                    if !tree.is_changed() && !p_global_transform.is_changed() {
                         // Static scene optimization
                         return None;
                     }
@@ -512,8 +512,8 @@ mod parallel {
                     // Transform prop is expensive - this helps avoid updating entire subtrees if
                     // the GlobalTransform is unchanged, at the cost of an added equality check.
                     global_transform.set_if_neq(p_global_transform.mul_transform(*transform));
-                    let child_zero_scaled =
-                        update_zero_scaled(zero_scaled, p_zero_scaled.0, &transform);
+                    let child_zero_scaled = ZeroScaled::of(p_zero_scaled, &transform);
+                    zero_scaled.set_if_neq(child_zero_scaled);
 
                     children.map(|children| {
                         // Only continue propagation if the entity has children.
@@ -560,18 +560,6 @@ mod parallel {
             (Option<Read<Children>>, Read<ChildOf>),
         ),
     >;
-
-    /// Writes the [`ZeroScaled`] of an entity below a parent with `parent` and returns it, with
-    /// whether it changed since the last propagation.
-    #[inline]
-    fn update_zero_scaled(
-        mut zero_scaled: Mut<ZeroScaled>,
-        parent: ZeroScaled,
-        transform: &Transform,
-    ) -> (ZeroScaled, bool) {
-        zero_scaled.set_if_neq(ZeroScaled::of(parent, transform));
-        (*zero_scaled, zero_scaled.is_changed())
-    }
 
     /// A queue shared between threads for transform propagation.
     pub struct WorkQueue {
@@ -1060,16 +1048,6 @@ mod test {
         schedule.run(&mut world);
         assert!(!zero_scaled(&world, root));
         assert!(zero_scaled(&world, parent));
-        assert!(zero_scaled(&world, child));
-
-        // `f32::EPSILON` has the same global transform as zero, but has an extent
-        world.get_mut::<Transform>(parent).unwrap().scale = Vec3::splat(f32::EPSILON);
-        schedule.run(&mut world);
-        assert!(!zero_scaled(&world, parent));
-        assert!(!zero_scaled(&world, child));
-
-        world.get_mut::<Transform>(parent).unwrap().scale = Vec3::ZERO;
-        schedule.run(&mut world);
         assert!(zero_scaled(&world, child));
 
         world.get_mut::<Transform>(parent).unwrap().scale = Vec3::ONE;

@@ -1857,7 +1857,6 @@ pub fn extract_meshes_for_gpu_building(
         >,
     >,
     all_meshes_query: Extract<Query<GpuMeshExtractionQuery>>,
-    mut removed_render_zero_scale_query: Extract<RemovedComponents<RenderZeroScaleMesh>>,
     mut removed_visibilities_query: Extract<RemovedComponents<ViewVisibility>>,
     mut removed_global_transforms_query: Extract<RemovedComponents<GlobalTransform>>,
     mut removed_meshes_query: Extract<RemovedComponents<Mesh3d>>,
@@ -1904,22 +1903,6 @@ pub fn extract_meshes_for_gpu_building(
     let mut queue = render_mesh_instance_queues.borrow_local_mut();
     for &mesh_entity in &**meshes_to_reextract_next_frame {
         if let Ok(query_row) = all_meshes_query.get(*mesh_entity) {
-            extract_mesh_for_gpu_building(
-                query_row,
-                &render_visibility_ranges,
-                render_mesh_instances,
-                &mut queue,
-                any_gpu_culling,
-            );
-        }
-    }
-
-    // A mesh that no longer asks to be drawn under a scale of zero may no longer be drawn.
-    for entity in removed_render_zero_scale_query.read() {
-        if changed_meshes_query.contains(entity) {
-            continue;
-        }
-        if let Ok(query_row) = all_meshes_query.get(entity) {
             extract_mesh_for_gpu_building(
                 query_row,
                 &render_visibility_ranges,
