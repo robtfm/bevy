@@ -8,10 +8,7 @@ use bevy_ecs::{
 };
 use thiserror::Error;
 
-use alloc::vec;
-use bevy_math::Vec3;
-
-use crate::components::{GlobalTransform, Transform, ZeroScaled};
+use crate::components::{GlobalTransform, Transform};
 
 /// System parameter for computing up-to-date [`GlobalTransform`]s.
 ///
@@ -31,32 +28,20 @@ impl<'w, 's> TransformHelper<'w, 's> {
         &self,
         entity: Entity,
     ) -> Result<GlobalTransform, ComputeGlobalTransformError> {
-        let transform = self
-            .transform_query
-            .get(entity)
-            .map_err(|err| map_error(err, false))?;
-
-        // Folded from the root down, as transform propagation does, so that a zero scale gives
-        // the same global.
-        let mut transforms = vec![transform];
-        for entity in self.parent_query.iter_ancestors(entity) {
-            let transform = self
+        GlobalTransform::try_from_chain(|| {
+            let own = self
                 .transform_query
                 .get(entity)
-                .map_err(|err| map_error(err, true))?;
-
-            transforms.push(transform);
-        }
-
-        let root = transforms.pop().unwrap_or(transform);
-        let mut global_transform = GlobalTransform::from(*root);
-        let mut zero_scaled = ZeroScaled(root.scale == Vec3::ZERO);
-        for transform in transforms.into_iter().rev() {
-            (global_transform, zero_scaled) =
-                global_transform.mul_transform_with_zero_scale(zero_scaled, transform);
-        }
-
-        Ok(global_transform)
+                .copied()
+                .map_err(|err| map_error(err, false));
+            let ancestors = self.parent_query.iter_ancestors(entity).map(|entity| {
+                self.transform_query
+                    .get(entity)
+                    .copied()
+                    .map_err(|err| map_error(err, true))
+            });
+            core::iter::once(own).chain(ancestors)
+        })
     }
 }
 
@@ -126,7 +111,41 @@ mod tests {
         ]);
     }
 
+    #[test]
+    fn match_transform_propagation_systems_with_zero_scale() {
+        let transform = |scale| {
+            Transform::from_xyz(1., 2., 3.)
+                .with_rotation(Quat::from_rotation_z(TAU / 5.))
+                .with_scale(scale)
+        };
+        let uneven = Vec3::new(2., 0.5, 1.);
+        for scales in [
+            vec![Vec3::ZERO, uneven],
+            vec![uneven, Vec3::ZERO],
+            vec![uneven, Vec3::ZERO, uneven, uneven],
+            vec![uneven, Vec3::ZERO, uneven, Vec3::ZERO, Vec3::splat(1.0e8)],
+            vec![uneven, Vec3::ZERO, Vec3::new(1.0e-20, 1.0e8, 1.)],
+        ] {
+            let (propagated, computed) =
+                propagated_and_computed(scales.iter().copied().map(transform).collect());
+            let (propagated, computed) = (propagated.affine(), computed.affine());
+            // the axes are about `f32::EPSILON` long
+            assert!(
+                propagated.matrix3.abs_diff_eq(computed.matrix3, 1.0e-12)
+                    && propagated
+                        .translation
+                        .abs_diff_eq(computed.translation, 1.0e-5),
+                "{scales:?}: {propagated:?} {computed:?}"
+            );
+        }
+    }
+
     fn match_transform_propagation_systems_inner(transforms: Vec<Transform>) {
+        let (propagated, computed) = propagated_and_computed(transforms);
+        approx::assert_abs_diff_eq!(propagated.affine(), computed.affine());
+    }
+
+    fn propagated_and_computed(transforms: Vec<Transform>) -> (GlobalTransform, GlobalTransform) {
         let mut app = App::new();
         app.add_plugins(TransformPlugin);
 
@@ -151,8 +170,9 @@ mod tests {
         let mut state = SystemState::<TransformHelper>::new(app.world_mut());
         let helper = state.get(app.world());
 
-        let computed_transform = helper.compute_global_transform(leaf_entity).unwrap();
-
-        approx::assert_abs_diff_eq!(transform.affine(), computed_transform.affine());
+        (
+            transform,
+            helper.compute_global_transform(leaf_entity).unwrap(),
+        )
     }
 }

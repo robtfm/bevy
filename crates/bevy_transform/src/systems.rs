@@ -1085,10 +1085,11 @@ mod test {
         // which the helper computes as well
         let mut helper = SystemState::<TransformHelper>::new(&mut world);
         let helper = helper.get(&world);
-        assert_eq!(
-            helper.compute_global_transform(child).unwrap(),
-            global(&world, child)
-        );
+        assert!(helper
+            .compute_global_transform(child)
+            .unwrap()
+            .affine()
+            .abs_diff_eq(global(&world, child).affine(), 1.0e-12));
 
         world.get_mut::<Transform>(parent).unwrap().scale = Vec3::ONE;
         world.get_mut::<Transform>(lone).unwrap().scale = Vec3::ONE;

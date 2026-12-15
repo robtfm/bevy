@@ -536,11 +536,7 @@ fn create_render_visible_mesh_entities(
         entities: visible_entities
             .iter()
             .filter_map(|e| {
-                let render_entity = match mapper.get(*e) {
-                    Ok((_, cull)) if cull.culled() => return None,
-                    Ok((render_entity, _)) => render_entity,
-                    Err(_) => Entity::PLACEHOLDER,
-                };
+                let render_entity = ZeroScaleCull::drawn_entity(mapper.get(*e))?;
                 Some((render_entity, MainEntity::from(*e)))
             })
             .collect(),

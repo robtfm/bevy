@@ -22,7 +22,7 @@ use bevy_ecs::{
 };
 pub use components::{
     mark_3d_meshes_as_changed_if_their_assets_changed, Mesh2d, Mesh3d, MeshTag,
-    RenderZeroScaleMesh, ZeroScaleCull, ZeroScaleCullItem,
+    RenderZeroScaleMesh, ZeroScaleCull,
 };
 use wgpu::IndexFormat;
 

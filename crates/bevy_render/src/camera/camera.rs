@@ -1112,7 +1112,7 @@ pub fn extract_cameras(
     >,
     primary_window: Extract<Query<Entity, With<PrimaryWindow>>>,
     gpu_preprocessing_support: Res<GpuPreprocessingSupport>,
-    mapper: Extract<Query<(&RenderEntity, ZeroScaleCull)>>,
+    mapper: Extract<Query<(RenderEntity, ZeroScaleCull)>>,
 ) {
     let primary_window = primary_window.iter().next();
     for (
@@ -1171,11 +1171,8 @@ pub fn extract_cameras(
                         let entities = entities
                             .iter()
                             .filter_map(|entity| {
-                                let render_entity = match mapper.get(*entity) {
-                                    Ok((_, cull)) if cull.culled() => return None,
-                                    Ok((render_entity, _)) => render_entity.id(),
-                                    Err(_) => Entity::PLACEHOLDER,
-                                };
+                                let render_entity =
+                                    ZeroScaleCull::drawn_entity(mapper.get(*entity))?;
                                 Some((render_entity, (*entity).into()))
                             })
                             .collect();

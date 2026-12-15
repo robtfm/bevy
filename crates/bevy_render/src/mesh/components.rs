@@ -7,8 +7,9 @@ use bevy_derive::{Deref, DerefMut};
 use bevy_ecs::{
     change_detection::DetectChangesMut,
     component::Component,
+    entity::Entity,
     event::EventReader,
-    query::{Has, QueryData},
+    query::{Has, QueryData, QueryEntityError},
     reflect::ReflectComponent,
     system::Query,
 };
@@ -135,6 +136,20 @@ impl ZeroScaleCullItem<'_> {
             && !self.skinned
             && !self.render_zero_scale
             && self.zero_scaled.is_some_and(|zero_scaled| zero_scaled.0)
+    }
+}
+
+impl ZeroScaleCull {
+    /// The render entity that the list of what a view draws holds for a visible entity, from the
+    /// entity's lookup, or `None` if the list leaves it out.
+    pub fn drawn_entity(
+        found: Result<(Entity, ZeroScaleCullItem), QueryEntityError>,
+    ) -> Option<Entity> {
+        match found {
+            Ok((_, cull)) if cull.culled() => None,
+            Ok((render_entity, _)) => Some(render_entity),
+            Err(_) => Some(Entity::PLACEHOLDER),
+        }
     }
 }
 

@@ -316,15 +316,60 @@ impl GlobalTransform {
                 zero_scaled,
             )
         } else if transform.scale == Vec3::ZERO {
-            let mut global = self.mul_transform(transform.with_scale(Vec3::ONE));
-            let axes = &mut global.0.matrix3;
-            axes.x_axis = axes.x_axis.normalize_or(Vec3A::X) * f32::EPSILON;
-            axes.y_axis = axes.y_axis.normalize_or(Vec3A::Y) * f32::EPSILON;
-            axes.z_axis = axes.z_axis.normalize_or(Vec3A::Z) * f32::EPSILON;
-            (global, ZeroScaled(true))
+            let global = self.mul_transform(transform.with_scale(Vec3::ONE));
+            (global.with_epsilon_axes(), ZeroScaled(true))
         } else {
             (self.mul_transform(*transform), zero_scaled)
         }
+    }
+
+    /// The global transform that a chain of transforms gives its first entity, from the entity's
+    /// own transform up to its root's. It follows the rule of
+    /// [`mul_transform_with_zero_scale`](Self::mul_transform_with_zero_scale), so it matches
+    /// transform propagation but for float rounding.
+    ///
+    /// `chain` is walked a second time only if it holds a scale of zero.
+    pub fn try_from_chain<E, I: Iterator<Item = Result<Transform, E>>>(
+        chain: impl Fn() -> I,
+    ) -> Result<Self, E> {
+        let mut global = Self::IDENTITY;
+        let mut first_zero = None;
+        for (height, transform) in chain().enumerate() {
+            let transform = transform?;
+            if transform.scale == Vec3::ZERO {
+                first_zero = Some(height);
+            }
+            global = transform * global;
+        }
+        // the zero nearest the root, the first that propagation meets
+        let Some(first_zero) = first_zero else {
+            return Ok(global);
+        };
+
+        let mut below = Self::IDENTITY;
+        let mut global = Self::IDENTITY;
+        for (height, transform) in chain().enumerate() {
+            let transform = transform?;
+            if height < first_zero {
+                below = transform.with_scale(Vec3::ONE) * below;
+            } else if height == first_zero {
+                global = Self::from(transform.with_scale(Vec3::ONE));
+            } else {
+                global = transform * global;
+            }
+        }
+        Ok(global.with_epsilon_axes() * below)
+    }
+
+    /// This transform with each axis set to a length of `f32::EPSILON`. An axis too short or too
+    /// long to have a direction becomes the matching unit axis first.
+    #[inline]
+    fn with_epsilon_axes(mut self) -> Self {
+        let axes = &mut self.0.matrix3;
+        axes.x_axis = axes.x_axis.normalize_or(Vec3A::X) * f32::EPSILON;
+        axes.y_axis = axes.y_axis.normalize_or(Vec3A::Y) * f32::EPSILON;
+        axes.z_axis = axes.z_axis.normalize_or(Vec3A::Z) * f32::EPSILON;
+        self
     }
 }
 
