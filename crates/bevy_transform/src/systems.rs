@@ -246,7 +246,12 @@ mod serial {
             changed |= transform.is_changed() || global_transform.is_added();
             let entity_zero_scaled = ZeroScaled::of(parent_zero_scaled, &transform);
             if changed {
-                *global_transform = parent.mul_transform(*transform);
+                let global = parent.mul_transform(*transform);
+                *global_transform = if entity_zero_scaled.0 {
+                    global.with_zero_scale()
+                } else {
+                    global
+                };
                 zero_scaled.set_if_neq(entity_zero_scaled);
             }
             (global_transform, entity_zero_scaled, children)
@@ -509,10 +514,16 @@ mod parallel {
                     }
                     assert_eq!(child_of.parent(), parent);
 
+                    let child_zero_scaled = ZeroScaled::of(p_zero_scaled, &transform);
+                    let global = p_global_transform.mul_transform(*transform);
+                    let global = if child_zero_scaled.0 {
+                        global.with_zero_scale()
+                    } else {
+                        global
+                    };
                     // Transform prop is expensive - this helps avoid updating entire subtrees if
                     // the GlobalTransform is unchanged, at the cost of an added equality check.
-                    global_transform.set_if_neq(p_global_transform.mul_transform(*transform));
-                    let child_zero_scaled = ZeroScaled::of(p_zero_scaled, &transform);
+                    global_transform.set_if_neq(global);
                     zero_scaled.set_if_neq(child_zero_scaled);
 
                     children.map(|children| {
@@ -1049,6 +1060,9 @@ mod test {
         assert!(!zero_scaled(&world, root));
         assert!(zero_scaled(&world, parent));
         assert!(zero_scaled(&world, child));
+        // and its global keeps the scale of the zero, not `f32::EPSILON` times its own
+        let child_scale = world.get::<GlobalTransform>(child).unwrap().scale();
+        assert!(child_scale.abs_diff_eq(Vec3::splat(f32::EPSILON), 1.0e-12));
 
         world.get_mut::<Transform>(parent).unwrap().scale = Vec3::ONE;
         world.get_mut::<Transform>(lone).unwrap().scale = Vec3::ONE;

@@ -298,6 +298,19 @@ impl GlobalTransform {
     pub fn mul_transform(&self, transform: Transform) -> Self {
         Self(self.0 * sanitized_affine(&transform))
     }
+
+    /// This transform with the scale of an entity that has a scale of zero, itself or above it
+    /// ([`ZeroScaled`](crate::components::ZeroScaled)): `f32::EPSILON` on every axis, whatever
+    /// the scales above and below the zero, so that no other scale makes it large again.
+    #[inline]
+    pub fn with_zero_scale(&self) -> Self {
+        let (_, rotation, translation) = self.to_scale_rotation_translation();
+        Self(Affine3A::from_scale_rotation_translation(
+            Vec3::splat(f32::EPSILON),
+            rotation,
+            translation,
+        ))
+    }
 }
 
 /// The affine of a [`Transform`] with degenerate parts made safe: a zero scale component

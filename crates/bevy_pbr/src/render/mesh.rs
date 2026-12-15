@@ -45,7 +45,7 @@ use bevy_render::{
     },
     Extract,
 };
-use bevy_transform::components::{GlobalTransform, ZeroScaled};
+use bevy_transform::components::GlobalTransform;
 use bevy_utils::{default, Parallel, TypeIdMap};
 use core::any::TypeId;
 use core::mem::size_of;
@@ -1681,8 +1681,6 @@ pub fn extract_meshes_for_cpu_building(
         Query<(
             Entity,
             &ViewVisibility,
-            &ZeroScaled,
-            Has<RenderZeroScaleMesh>,
             &GlobalTransform,
             Option<&PreviousGlobalTransform>,
             &Mesh3d,
@@ -1702,8 +1700,6 @@ pub fn extract_meshes_for_cpu_building(
          (
             entity,
             view_visibility,
-            zero_scaled,
-            render_zero_scale,
             transform,
             previous_transform,
             mesh,
@@ -1715,7 +1711,7 @@ pub fn extract_meshes_for_cpu_building(
             no_automatic_batching,
             visibility_range,
         )| {
-            if !mesh_is_drawn(view_visibility, zero_scaled, render_zero_scale) {
+            if !view_visibility.get() {
                 return;
             }
 
@@ -1783,26 +1779,11 @@ pub fn extract_meshes_for_cpu_building(
     }
 }
 
-/// Whether a mesh is drawn: visible in a view, and not under a scale of zero unless it asks to be
-/// drawn there. A mesh under a scale of zero has no extent, so nothing of it would show.
-#[inline]
-fn mesh_is_drawn(
-    view_visibility: &ViewVisibility,
-    zero_scaled: &ZeroScaled,
-    render_zero_scale: bool,
-) -> bool {
-    view_visibility.get() && (render_zero_scale || !zero_scaled.0)
-}
-
 /// All the data that we need from a mesh in the main world.
 type GpuMeshExtractionQuery = (
     Entity,
     RenderEntity,
-    (
-        Read<ViewVisibility>,
-        Read<ZeroScaled>,
-        Has<RenderZeroScaleMesh>,
-    ),
+    Read<ViewVisibility>,
     Read<GlobalTransform>,
     Option<Read<PreviousGlobalTransform>>,
     Option<Read<Lightmap>>,
@@ -1852,7 +1833,6 @@ pub fn extract_meshes_for_gpu_building(
                 // component; re-extract so it (and the stored render entity)
                 // are re-established on the replacement.
                 Changed<RenderEntity>,
-                Or<(Changed<ZeroScaled>, Changed<RenderZeroScaleMesh>)>,
             )>,
         >,
     >,
@@ -1935,7 +1915,7 @@ fn extract_mesh_for_gpu_building(
     (
         entity,
         render_entity,
-        (view_visibility, zero_scaled, render_zero_scale),
+        view_visibility,
         transform,
         previous_transform,
         lightmap,
@@ -1954,7 +1934,7 @@ fn extract_mesh_for_gpu_building(
     queue: &mut RenderMeshInstanceGpuQueue,
     any_gpu_culling: bool,
 ) {
-    if !mesh_is_drawn(view_visibility, zero_scaled, render_zero_scale) {
+    if !view_visibility.get() {
         queue.remove(entity.into(), any_gpu_culling);
         return;
     }

@@ -8,6 +8,8 @@ use bevy_ecs::{
 };
 use thiserror::Error;
 
+use bevy_math::Vec3;
+
 use crate::components::{GlobalTransform, Transform};
 
 /// System parameter for computing up-to-date [`GlobalTransform`]s.
@@ -34,6 +36,7 @@ impl<'w, 's> TransformHelper<'w, 's> {
             .map_err(|err| map_error(err, false))?;
 
         let mut global_transform = GlobalTransform::from(*transform);
+        let mut zero_scaled = transform.scale == Vec3::ZERO;
 
         for entity in self.parent_query.iter_ancestors(entity) {
             let transform = self
@@ -42,9 +45,15 @@ impl<'w, 's> TransformHelper<'w, 's> {
                 .map_err(|err| map_error(err, true))?;
 
             global_transform = *transform * global_transform;
+            zero_scaled |= transform.scale == Vec3::ZERO;
         }
 
-        Ok(global_transform)
+        // the scale propagation gives a `ZeroScaled` entity
+        Ok(if zero_scaled {
+            global_transform.with_zero_scale()
+        } else {
+            global_transform
+        })
     }
 }
 

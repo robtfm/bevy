@@ -1,16 +1,20 @@
 use crate::{
-    mesh::Mesh,
+    mesh::{skinning::SkinnedMesh, Mesh},
     view::{self, Visibility, VisibilityClass},
 };
 use bevy_asset::{AsAssetId, AssetEvent, AssetId, Handle};
 use bevy_derive::{Deref, DerefMut};
 use bevy_ecs::{
-    change_detection::DetectChangesMut, component::Component, event::EventReader,
-    reflect::ReflectComponent, system::Query,
+    change_detection::DetectChangesMut,
+    component::Component,
+    event::EventReader,
+    query::{Has, QueryData},
+    reflect::ReflectComponent,
+    system::Query,
 };
 use bevy_platform::{collections::HashSet, hash::FixedHasher};
 use bevy_reflect::{std_traits::ReflectDefault, Reflect};
-use bevy_transform::components::Transform;
+use bevy_transform::components::{Transform, ZeroScaled};
 use derive_more::derive::From;
 
 /// A component for 2D meshes. Requires a [`MeshMaterial2d`] to be rendered, commonly using a [`ColorMaterial`].
@@ -104,11 +108,35 @@ pub struct Mesh3d(pub Handle<Mesh>);
 
 /// Draws a [`Mesh3d`] even when it, or one of its ancestors, has a scale of zero.
 ///
-/// A mesh under a zero scale has no extent, so it is left out of rendering. Add this to a mesh
-/// whose shaders place its vertices without relying on its transform's scale.
+/// A mesh under a zero scale has no extent, so it is left out of the views it is visible in
+/// ([`ZeroScaleCull`]). Add this to a mesh whose shaders place its vertices without relying on its
+/// transform's scale.
 #[derive(Component, Clone, Copy, Debug, Default, Reflect)]
 #[reflect(Component, Default, Debug, Clone)]
 pub struct RenderZeroScaleMesh;
+
+/// Whether a visible entity is a [`Mesh3d`] with no extent: it, or one of its ancestors, has a
+/// scale of zero ([`ZeroScaled`]). The lists of what each view draws leave such a mesh out.
+///
+/// A skinned mesh is placed by its joints, not by its own transform, so it is never left out, nor
+/// is a mesh with [`RenderZeroScaleMesh`].
+#[derive(QueryData)]
+pub struct ZeroScaleCull {
+    zero_scaled: Option<&'static ZeroScaled>,
+    mesh: Has<Mesh3d>,
+    skinned: Has<SkinnedMesh>,
+    render_zero_scale: Has<RenderZeroScaleMesh>,
+}
+
+impl ZeroScaleCullItem<'_> {
+    /// Whether the entity is left out of the views it is visible in.
+    pub fn culled(&self) -> bool {
+        self.mesh
+            && !self.skinned
+            && !self.render_zero_scale
+            && self.zero_scaled.is_some_and(|zero_scaled| zero_scaled.0)
+    }
+}
 
 impl From<Mesh3d> for AssetId<Mesh> {
     fn from(mesh: Mesh3d) -> Self {
