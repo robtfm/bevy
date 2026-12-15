@@ -327,7 +327,10 @@ mod parallel {
                 // changed, and a stale value differs from the transform's, so neither is skipped.
                 parent_transform.set_if_neq(GlobalTransform::from(*transform));
                 let parent_zero_scaled = ZeroScaled(transform.scale == Vec3::ZERO);
-                zero_scaled.set_if_neq(parent_zero_scaled);
+                if zero_scaled.set_if_neq(parent_zero_scaled) {
+                    // The children depend on this too, and the global may not have changed.
+                    parent_transform.set_changed();
+                }
 
                 // SAFETY: the parent entities passed into this function are taken from iterating
                 // over the root entity query. Queries iterate over disjoint entities, preventing
@@ -515,7 +518,10 @@ mod parallel {
                     // Transform prop is expensive - this helps avoid updating entire subtrees if
                     // the GlobalTransform is unchanged, at the cost of an added equality check.
                     global_transform.set_if_neq(global);
-                    zero_scaled.set_if_neq(child_zero_scaled);
+                    if zero_scaled.set_if_neq(child_zero_scaled) {
+                        // The children depend on this too, and the global may not have changed.
+                        global_transform.set_changed();
+                    }
 
                     children.map(|children| {
                         // Only continue propagation if the entity has children.
@@ -1096,5 +1102,49 @@ mod test {
         schedule.run(&mut world);
         assert!(!zero_scaled(&world, child));
         assert!(!zero_scaled(&world, lone));
+    }
+
+    /// `f32::EPSILON` hides a parent but not a child with the reciprocal scale, and zero hides
+    /// both.
+    #[test]
+    fn a_change_between_zero_and_epsilon_reaches_the_children() {
+        ComputeTaskPool::get_or_init(TaskPool::default);
+        let mut world = World::new();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(
+            (
+                mark_dirty_trees,
+                sync_simple_transforms,
+                propagate_parent_transforms,
+            )
+                .chain(),
+        );
+
+        let epsilon = Vec3::splat(f32::EPSILON);
+        let reciprocal = Transform::from_scale(epsilon.recip());
+        let root = world.spawn(Transform::from_scale(epsilon)).id();
+        let root_child = world.spawn((reciprocal, ChildOf(root))).id();
+        let top = world.spawn(Transform::IDENTITY).id();
+        let parent = world
+            .spawn((Transform::from_scale(epsilon), ChildOf(top)))
+            .id();
+        let child = world.spawn((reciprocal, ChildOf(parent))).id();
+
+        for scale in [epsilon, Vec3::ZERO, epsilon, Vec3::ZERO] {
+            for hidden in [root, parent] {
+                world.get_mut::<Transform>(hidden).unwrap().scale = scale;
+            }
+            schedule.run(&mut world);
+            let zero = scale == Vec3::ZERO;
+            let expected = if zero { f32::EPSILON } else { 1.0 };
+            for child in [root_child, child] {
+                assert_eq!(world.get::<ZeroScaled>(child).unwrap().0, zero);
+                let child_scale = world.get::<GlobalTransform>(child).unwrap().scale();
+                assert!(
+                    child_scale.abs_diff_eq(Vec3::splat(expected), expected * 1.0e-5),
+                    "{scale}: {child_scale}"
+                );
+            }
+        }
     }
 }
